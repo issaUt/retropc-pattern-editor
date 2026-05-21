@@ -54,7 +54,8 @@ public partial class MainForm : Form
 
     private readonly List<MachineItem> _machines =
     [
-        new("MZ-2500", "mz2500")
+        new("MZ-2500", "mz2500", ["8", "16", "4096-16"], MachineExportStyle.MzPlanar),
+        new("X1", "x1", ["8"], MachineExportStyle.X1RowRgbTiles)
     ];
 
     private readonly List<ColorModeItem> _colorModes =
@@ -73,12 +74,17 @@ public partial class MainForm : Form
     private readonly List<PatternItem> _patterns = [];
     private readonly List<PaletteEntry4096> _palette4096 = [];
     private readonly List<Color> _activePalette = [];
+    private readonly string _appSettingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "RetroPcPatternEditor",
+        "app-settings.json");
     private EditorTool _currentTool = EditorTool.Pen;
     private int _currentColorIndex = 1;
     private bool _isPointerDown;
     private bool _temporaryRightButtonErase;
     private bool _paletteEditorUpdating;
     private bool _updatingPatternName;
+    private bool _appSettingsUpdating;
     private int _previewZoom = 8;
     private string? _currentJsonPath;
     private string? _lastColorModeKey;
@@ -86,11 +92,13 @@ public partial class MainForm : Form
     private Point? _lineStartPoint;
     private Point? _lineCurrentPoint;
     private bool _lineStartErase;
+    private DelimiterStyle _delimiterStyle = DelimiterStyle.CurlyBraces;
 
     public MainForm()
     {
         InitializeComponent();
         InitializeEditor();
+        LoadAppSettings();
     }
 
     private PatternItem CurrentPattern => _patterns[Math.Max(0, lstPatterns.SelectedIndex)];
@@ -98,55 +106,66 @@ public partial class MainForm : Form
     private MachineItem CurrentMachine => (MachineItem)cmbMachine.SelectedItem!;
     private EditLayerItem CurrentEditLayer => (EditLayerItem)cmbEditLayer.SelectedItem!;
     private bool IsMaskEditMode => _maskEnabled && CurrentEditLayer.Key == "mask";
+    private bool IsX1Machine => CurrentMachine.ExportStyle == MachineExportStyle.X1RowRgbTiles;
 
     private void InitializeEditor()
     {
-        cmbMachine.DataSource = _machines;
-        cmbPatternSize.DataSource = _sizePresets;
-        cmbColorMode.DataSource = _colorModes;
-        cmbEditLayer.DataSource = _editLayers;
-        chkUseMask.Checked = true;
-        cmbPreviewZoom.Items.AddRange(["1x", "2x", "4x", "8x", "12x", "16x"]);
-        cmbPreviewZoom.SelectedItem = "8x";
-
-        for (var i = 0; i < 16; i++)
+        _appSettingsUpdating = true;
+        try
         {
-            cmbPaletteSlot.Items.Add($"Color {i}");
+            cmbMachine.DataSource = _machines;
+            cmbPatternSize.DataSource = _sizePresets;
+            cmbEditLayer.DataSource = _editLayers;
+            chkUseMask.Checked = true;
+            cmbPreviewZoom.Items.AddRange(["1x", "2x", "4x", "8x", "12x", "16x"]);
+            cmbPreviewZoom.SelectedItem = "8x";
+
+            for (var i = 0; i < 16; i++)
+            {
+                cmbPaletteSlot.Items.Add($"Color {i}");
+            }
+
+            InitializePalette4096();
+            RefreshColorModesForCurrentMachine();
+            RefreshExportAvailability();
+            RefreshDelimiterMenuChecks();
+
+            txtNotes.Text =
+                "Current editor scope:\r\n" +
+                "- Pattern set based editing\r\n" +
+                "- 8x8 / 16x16 / 24x16 presets\r\n" +
+                "- 8-color / 16-color / 16-color (4096 palette) modes\r\n" +
+                "- Optional color / mask editing\r\n" +
+                "- Pen / eraser editing\r\n" +
+                "- Clear / rotate / mirror\r\n" +
+                "- Image import and fit-to-grid\r\n" +
+                "- JSON save/load\r\n" +
+                "- Text export\r\n\r\n" +
+                "Text export format:\r\n" +
+                "- Color plane order: B -> R -> G -> I (8-color uses B -> R -> G)\r\n" +
+                "- Mask export: separate 1-plane array named *_MASK\r\n" +
+                "- Mask bit 1 = transparent/off, bit 0 = visible/on\r\n" +
+                "- 1 byte = horizontal 8 dots\r\n" +
+                "- Leftmost pixel = bit0 (LSB)\r\n" +
+                "- Rows are stored from top to bottom\r\n\r\n" +
+                "Next candidates:\r\n" +
+                "- Line / fill / picker\r\n" +
+                "- Undo / Redo\r\n" +
+                "- Additional export styles";
+
+            AddPattern("PATTERN_001", _sizePresets[0]);
+            cmbPaletteSlot.SelectedIndex = 0;
+            RefreshPalette();
+            RefreshExportText();
+            _lastColorModeKey = CurrentColorMode.Key;
+            SelectTool(EditorTool.Pen);
+            RefreshMaskAvailabilityUi(updateStatus: false);
+            UpdateStatus("Ready.");
         }
-
-        InitializePalette4096();
-
-        txtNotes.Text =
-            "Current editor scope:\r\n" +
-            "- Pattern set based editing\r\n" +
-            "- 8x8 / 16x16 / 24x16 presets\r\n" +
-            "- 8-color / 16-color / 16-color (4096 palette) modes\r\n" +
-            "- Optional color / mask editing\r\n" +
-            "- Pen / eraser editing\r\n" +
-            "- Clear / rotate / mirror\r\n" +
-            "- Image import and fit-to-grid\r\n" +
-            "- JSON save/load\r\n" +
-            "- Text export\r\n\r\n" +
-            "Text export format:\r\n" +
-            "- Color plane order: B -> R -> G -> I (8-color uses B -> R -> G)\r\n" +
-            "- Mask export: separate 1-plane array named *_MASK\r\n" +
-            "- Mask bit 1 = transparent/off, bit 0 = visible/on\r\n" +
-            "- 1 byte = horizontal 8 dots\r\n" +
-            "- Leftmost pixel = bit0 (LSB)\r\n" +
-            "- Rows are stored from top to bottom\r\n\r\n" +
-            "Next candidates:\r\n" +
-            "- Line / fill / picker\r\n" +
-            "- Undo / Redo\r\n" +
-            "- Additional export styles";
-
-        AddPattern("PATTERN_001", _sizePresets[0]);
-        cmbPaletteSlot.SelectedIndex = 0;
-        RefreshPalette();
-        RefreshExportText();
-        _lastColorModeKey = CurrentColorMode.Key;
-        SelectTool(EditorTool.Pen);
-        RefreshMaskAvailabilityUi(updateStatus: false);
-        UpdateStatus("Ready.");
+        finally
+        {
+            _appSettingsUpdating = false;
+        }
     }
 
     private void InitializePalette4096()
@@ -253,6 +272,7 @@ public partial class MainForm : Form
                 cmbPaletteSlot.SelectedIndex = swatchIndex;
                 RefreshPalette();
                 RefreshViews();
+                SaveAppSettings();
             };
             flpPalette.Controls.Add(swatch);
         }
@@ -375,20 +395,30 @@ public partial class MainForm : Form
 
     private string BuildTextExport(bool includeAllPatterns = false, bool splitInto8x8Tiles = false)
     {
-        var planeLabels = GetPlaneLabels(CurrentColorMode.Key);
+        var effectiveTileSplit = splitInto8x8Tiles || IsX1Machine;
+        var planeLabels = IsX1Machine ? ["R", "G", "B"] : GetPlaneLabels(CurrentColorMode.Key);
+        var (openDelimiter, closeDelimiter) = GetDelimiters();
         var sb = new StringBuilder();
         sb.AppendLine($"// Machine: {CurrentMachine.Key}");
         sb.AppendLine($"// ColorMode: {CurrentColorMode.Key}");
-        sb.AppendLine($"// Export format: {string.Join(", ", planeLabels)} planes");
-        sb.AppendLine($"// Mask enabled: {(_maskEnabled ? "yes" : "no")}");
-        if (_maskEnabled)
+        if (IsX1Machine)
         {
-            sb.AppendLine("// Mask format: bit1 = transparent/off, bit0 = visible/on");
+            sb.AppendLine("// Export format: row-by-row B, R, G bytes");
+            sb.AppendLine("// X1 export is emitted as sequential 8x8 PCG tiles");
+        }
+        else
+        {
+            sb.AppendLine($"// Export format: {string.Join(", ", planeLabels)} planes");
+            sb.AppendLine($"// Mask enabled: {(_maskEnabled ? "yes" : "no")}");
+            if (_maskEnabled)
+            {
+                sb.AppendLine("// Mask format: bit1 = transparent/off, bit0 = visible/on");
+            }
         }
         sb.AppendLine("// 1 byte = horizontal 8 dots");
         sb.AppendLine("// bit0 = leftmost pixel, bit7 = rightmost pixel");
         sb.AppendLine("// rows are stored from top to bottom");
-        if (splitInto8x8Tiles)
+        if (effectiveTileSplit)
         {
             sb.AppendLine("// Tile split: exported as sequential 8x8 tiles");
         }
@@ -413,14 +443,16 @@ public partial class MainForm : Form
 
         foreach (var pattern in exportPatterns)
         {
-            var exportUnits = splitInto8x8Tiles
+            var exportUnits = effectiveTileSplit
                 ? SplitPatternInto8x8Tiles(pattern)
                 : new List<(string Name, PatternItem Pattern)> { (SanitizePatternName(pattern.Name), pattern) };
 
             foreach (var (exportName, exportPattern) in exportUnits)
             {
-                var colorBytes = ExportPatternBytes(exportPattern, CurrentColorMode.Key);
-                sb.AppendLine($"{exportName}[{colorBytes.Count}] = {{");
+                var colorBytes = IsX1Machine
+                    ? ExportPatternBytesX1(exportPattern)
+                    : ExportPatternBytes(exportPattern, CurrentColorMode.Key);
+                sb.AppendLine($"{exportName}[{colorBytes.Count}] = {openDelimiter}");
 
                 const int valuesPerLine = 16;
                 for (var i = 0; i < colorBytes.Count; i += valuesPerLine)
@@ -433,13 +465,13 @@ public partial class MainForm : Form
                     sb.AppendLine($"    {string.Join(",", line)}{trailing}");
                 }
 
-                sb.AppendLine("};");
+                sb.AppendLine($"{closeDelimiter};");
                 sb.AppendLine();
 
-                if (_maskEnabled)
+                if (_maskEnabled && !IsX1Machine)
                 {
                     var maskBytes = ExportMaskBytes(exportPattern);
-                    sb.AppendLine($"{exportName}_MASK[{maskBytes.Count}] = {{");
+                    sb.AppendLine($"{exportName}_MASK[{maskBytes.Count}] = {openDelimiter}");
                     for (var i = 0; i < maskBytes.Count; i += valuesPerLine)
                     {
                         var line = maskBytes
@@ -450,7 +482,7 @@ public partial class MainForm : Form
                         sb.AppendLine($"    {string.Join(",", line)}{trailing}");
                     }
 
-                    sb.AppendLine("};");
+                    sb.AppendLine($"{closeDelimiter};");
                     sb.AppendLine();
                 }
             }
@@ -505,6 +537,53 @@ public partial class MainForm : Form
         return bytes;
     }
 
+    private static List<byte> ExportPatternBytesX1(PatternItem pattern)
+    {
+        var bytesPerRow = (pattern.Width + 7) / 8;
+        var bytes = new List<byte>(pattern.Height * bytesPerRow * 3);
+
+        for (var y = 0; y < pattern.Height; y++)
+        {
+            for (var block = 0; block < bytesPerRow; block++)
+            {
+                byte r = 0;
+                byte g = 0;
+                byte b = 0;
+
+                for (var bit = 0; bit < 8; bit++)
+                {
+                    var x = (block * 8) + bit;
+                    if (x >= pattern.Width)
+                    {
+                        continue;
+                    }
+
+                    var pixel = pattern.GetPixel(x, y) & 0x07;
+                    if ((pixel & 0x02) != 0)
+                    {
+                        r |= (byte)(1 << bit);
+                    }
+
+                    if ((pixel & 0x04) != 0)
+                    {
+                        g |= (byte)(1 << bit);
+                    }
+
+                    if ((pixel & 0x01) != 0)
+                    {
+                        b |= (byte)(1 << bit);
+                    }
+                }
+
+                bytes.Add(b);
+                bytes.Add(r);
+                bytes.Add(g);
+            }
+        }
+
+        return bytes;
+    }
+
     private static List<byte> ExportMaskBytes(PatternItem pattern)
     {
         var bytesPerRow = (pattern.Width + 7) / 8;
@@ -534,6 +613,93 @@ public partial class MainForm : Form
         }
 
         return bytes;
+    }
+
+    private static void ImportPatternBytesX1(PatternItem pattern, IReadOnlyList<byte> bytes)
+    {
+        var bytesPerRow = (pattern.Width + 7) / 8;
+        var expectedCount = pattern.Height * bytesPerRow * 3;
+        if (bytes.Count != expectedCount)
+        {
+            throw new InvalidOperationException(
+                $"Byte count mismatch. Current X1 pattern requires {expectedCount} bytes, but the pasted text contains {bytes.Count} bytes.");
+        }
+
+        pattern.ClearColors();
+        var offset = 0;
+        for (var y = 0; y < pattern.Height; y++)
+        {
+            for (var block = 0; block < bytesPerRow; block++)
+            {
+                var b = bytes[offset++];
+                var r = bytes[offset++];
+                var g = bytes[offset++];
+
+                for (var bit = 0; bit < 8; bit++)
+                {
+                    var x = (block * 8) + bit;
+                    if (x >= pattern.Width)
+                    {
+                        continue;
+                    }
+
+                    var value = 0;
+                    if (((b >> bit) & 0x01) != 0)
+                    {
+                        value |= 0x01;
+                    }
+
+                    if (((r >> bit) & 0x01) != 0)
+                    {
+                        value |= 0x02;
+                    }
+
+                    if (((g >> bit) & 0x01) != 0)
+                    {
+                        value |= 0x04;
+                    }
+
+                    pattern.SetPixel(x, y, value);
+                }
+            }
+        }
+    }
+
+    private void ImportX1BlocksIntoPattern(PatternItem targetPattern, IReadOnlyList<ArrayBlock> colorBlocks)
+    {
+        if (targetPattern.Width % 8 != 0 || targetPattern.Height % 8 != 0)
+        {
+            throw new InvalidOperationException(
+                $"Pattern {targetPattern.Name} ({targetPattern.Width}x{targetPattern.Height}) cannot accept X1 PCG tile import because its size is not divisible by 8.");
+        }
+
+        var tilesAcross = targetPattern.Width / 8;
+        var tilesDown = targetPattern.Height / 8;
+        var expectedTiles = tilesAcross * tilesDown;
+        if (colorBlocks.Count != expectedTiles)
+        {
+            throw new InvalidOperationException(
+                $"Current pattern requires {expectedTiles} X1 PCG tile block(s), but the pasted text contains {colorBlocks.Count} block(s).");
+        }
+
+        targetPattern.ClearColors();
+        targetPattern.FillMask();
+
+        for (var tileIndex = 0; tileIndex < colorBlocks.Count; tileIndex++)
+        {
+            var tile = new PatternItem($"TILE_{tileIndex:00}", 8, 8);
+            ImportPatternBytesX1(tile, colorBlocks[tileIndex].Bytes);
+
+            var tileX = tileIndex % tilesAcross;
+            var tileY = tileIndex / tilesAcross;
+            for (var y = 0; y < 8; y++)
+            {
+                for (var x = 0; x < 8; x++)
+                {
+                    targetPattern.SetPixel(tileX * 8 + x, tileY * 8 + y, tile.GetPixel(x, y));
+                }
+            }
+        }
     }
 
     private List<(string Name, PatternItem Pattern)> SplitPatternInto8x8Tiles(PatternItem pattern)
@@ -585,6 +751,20 @@ public partial class MainForm : Form
         {
             var pattern = CurrentPattern;
             var blocks = ParseArrayBlocks(Regex.Replace(txtExport.Text, @"//.*$", string.Empty, RegexOptions.Multiline));
+            if (IsX1Machine)
+            {
+                var colorBlocks = blocks.Where(static x => !x.IsMask).ToList();
+                if (colorBlocks.Count == 0)
+                {
+                    throw new FormatException("No importable X1 color array blocks were found.");
+                }
+
+                ImportX1BlocksIntoPattern(pattern, colorBlocks);
+                RefreshVisualsOnly();
+                UpdateStatus($"Applied X1 PCG data to {pattern.Name}.");
+                return;
+            }
+
             if (blocks.Count > 0)
             {
                 var colorBlock = blocks.FirstOrDefault(static x => !x.IsMask);
@@ -643,6 +823,52 @@ public partial class MainForm : Form
         if (blocks.Count == 0)
         {
             throw new FormatException("No importable array blocks were found.");
+        }
+
+        if (IsX1Machine)
+        {
+            var colorBlocksForX1 = blocks.Where(static x => !x.IsMask).ToList();
+            if (colorBlocksForX1.Count == 0)
+            {
+                throw new FormatException("No X1 PCG color arrays were found.");
+            }
+
+            var firstImportedIndexX1 = -1;
+            foreach (var colorBlock in colorBlocksForX1)
+            {
+                var importedPattern = new PatternItem(GetPatternBaseName(colorBlock.Name), 8, 8);
+                ImportPatternBytesX1(importedPattern, colorBlock.Bytes);
+                importedPattern.FillMask();
+
+                var existingIndex = _patterns.FindIndex(x => string.Equals(x.Name, importedPattern.Name, StringComparison.OrdinalIgnoreCase));
+                if (existingIndex >= 0)
+                {
+                    _patterns[existingIndex] = importedPattern;
+                    if (firstImportedIndexX1 < 0)
+                    {
+                        firstImportedIndexX1 = existingIndex;
+                    }
+                }
+                else
+                {
+                    _patterns.Add(importedPattern);
+                    if (firstImportedIndexX1 < 0)
+                    {
+                        firstImportedIndexX1 = _patterns.Count - 1;
+                    }
+                }
+            }
+
+            if (firstImportedIndexX1 >= 0)
+            {
+                RefreshPatternList(firstImportedIndexX1);
+                SyncPatternSizeSelection();
+                RefreshPatternNameEditor();
+                RefreshViews();
+            }
+
+            UpdateStatus($"Imported {colorBlocksForX1.Count} X1 tile pattern(s) from text.");
+            return;
         }
 
         var colorBlocks = blocks.Where(static x => !x.IsMask).ToList();
@@ -726,10 +952,14 @@ public partial class MainForm : Form
 
     private static string ExtractBraceContent(string text)
     {
-        var start = text.IndexOf('{');
+        var braceStart = text.IndexOf('{');
+        var bracketStart = text.IndexOf('[');
+        var useBrace = braceStart >= 0 && (bracketStart < 0 || braceStart < bracketStart);
+        var start = useBrace ? braceStart : bracketStart;
         if (start >= 0)
         {
-            var end = text.IndexOf('}', start + 1);
+            var endChar = useBrace ? '}' : ']';
+            var end = text.IndexOf(endChar, start + 1);
             if (end > start)
             {
                 return text[(start + 1)..end];
@@ -741,12 +971,22 @@ public partial class MainForm : Form
         return text;
     }
 
+    private (string Open, string Close) GetDelimiters() =>
+        _delimiterStyle == DelimiterStyle.SquareBrackets ? ("[", "]") : ("{", "}");
+
     private static List<ArrayBlock> ParseArrayBlocks(string text)
     {
         var blocks = new List<ArrayBlock>();
-        var regex = new Regex(@"(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(?<count>\d+)\s*\]\s*=\s*\{(?<body>.*?)\}", RegexOptions.Singleline);
+        var regex = new Regex(@"(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(?<count>\d+)\s*\]\s*=\s*(?<open>[\{\[])(?<body>.*?)(?<close>[\}\]])", RegexOptions.Singleline);
         foreach (Match match in regex.Matches(text))
         {
+            var open = match.Groups["open"].Value;
+            var close = match.Groups["close"].Value;
+            if ((open == "{" && close != "}") || (open == "[" && close != "]"))
+            {
+                continue;
+            }
+
             var name = match.Groups["name"].Value;
             var expected = int.Parse(match.Groups["count"].Value);
             var bytes = ParseByteTokens(match.Groups["body"].Value);
@@ -784,7 +1024,7 @@ public partial class MainForm : Form
 
         if (bytes.Count == 0)
         {
-            throw new FormatException("No byte values were found. Paste data like { $00, $01, ... }.");
+            throw new FormatException("No byte values were found. Paste data like { $00, $01, ... } or [ $00, $01, ... ].");
         }
 
         return bytes;
@@ -1101,6 +1341,7 @@ public partial class MainForm : Form
                 _currentColorIndex = picked;
                 cmbPaletteSlot.SelectedIndex = picked;
                 RefreshPalette();
+                SaveAppSettings();
                 UpdateStatus($"Picked color {picked}.");
             }
 
@@ -1573,6 +1814,7 @@ public partial class MainForm : Form
             ColorMode = CurrentColorMode.Key,
             EditLayer = CurrentEditLayer.Key,
             MaskEnabled = _maskEnabled,
+            DelimiterStyle = _delimiterStyle == DelimiterStyle.SquareBrackets ? "square" : "curly",
             PreviewZoom = _previewZoom,
             Palette4096 = _palette4096.Select(x => new PaletteEntryDto { R = x.R4, G = x.G4, B = x.B4 }).ToList(),
             Patterns = _patterns.Select(pattern => new PatternItemDto
@@ -1619,6 +1861,10 @@ public partial class MainForm : Form
         var colorMode = _colorModes.FirstOrDefault(x => x.Key == document.ColorMode) ?? _colorModes[0];
         var editLayer = _editLayers.FirstOrDefault(x => x.Key == document.EditLayer) ?? _editLayers[0];
         var maskEnabled = document.MaskEnabled ?? true;
+        _delimiterStyle = string.Equals(document.DelimiterStyle, "square", StringComparison.OrdinalIgnoreCase)
+            ? DelimiterStyle.SquareBrackets
+            : DelimiterStyle.CurlyBraces;
+        RefreshDelimiterMenuChecks();
 
         cmbMachine.SelectedItem = machine;
         cmbColorMode.SelectedItem = colorMode;
@@ -1721,7 +1967,118 @@ public partial class MainForm : Form
         RefreshExportText();
         RefreshViews();
         _lastColorModeKey = CurrentColorMode.Key;
+        SaveAppSettings();
         UpdateStatus("Created a new pattern set.");
+    }
+
+    private void SaveAppSettings()
+    {
+        if (_appSettingsUpdating)
+        {
+            return;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(_appSettingsPath);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var settings = new AppSettingsDto
+            {
+                Machine = CurrentMachine.Key,
+                PatternSize = cmbPatternSize.SelectedItem is PatternSizePreset sizePreset ? sizePreset.Name : "8x8",
+                ColorMode = CurrentColorMode.Key,
+                EditLayer = CurrentEditLayer.Key,
+                MaskEnabled = _maskEnabled,
+                DelimiterStyle = _delimiterStyle == DelimiterStyle.SquareBrackets ? "square" : "curly",
+                PreviewZoom = _previewZoom,
+                CurrentColorIndex = _currentColorIndex,
+                PaletteSlotIndex = cmbPaletteSlot.SelectedIndex
+            };
+
+            var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions
+            {
+                WriteIndented = true
+            });
+            File.WriteAllText(_appSettingsPath, json, Encoding.UTF8);
+        }
+        catch
+        {
+            // Keep the editor usable even if local settings cannot be written.
+        }
+    }
+
+    private void LoadAppSettings()
+    {
+        if (!File.Exists(_appSettingsPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(_appSettingsPath, Encoding.UTF8);
+            var settings = JsonSerializer.Deserialize<AppSettingsDto>(json);
+            if (settings is null)
+            {
+                return;
+            }
+
+            _appSettingsUpdating = true;
+
+            var machine = _machines.FirstOrDefault(x => x.Key == settings.Machine) ?? _machines[0];
+            cmbMachine.SelectedItem = machine;
+
+            if (_sizePresets.FirstOrDefault(x => x.Name == settings.PatternSize) is { } sizePreset &&
+                !Equals(cmbPatternSize.SelectedItem, sizePreset))
+            {
+                cmbPatternSize.SelectedItem = sizePreset;
+            }
+
+            var supportedColorModes = _colorModes
+                .Where(x => machine.SupportedColorModes.Contains(x.Key))
+                .ToList();
+            var colorMode = supportedColorModes.FirstOrDefault(x => x.Key == settings.ColorMode) ?? supportedColorModes[0];
+            cmbColorMode.SelectedItem = colorMode;
+
+            chkUseMask.Checked = settings.MaskEnabled ?? true;
+
+            var editLayer = _editLayers.FirstOrDefault(x => x.Key == settings.EditLayer) ?? _editLayers[0];
+            cmbEditLayer.SelectedItem = _maskEnabled ? editLayer : _editLayers[0];
+
+            _delimiterStyle = string.Equals(settings.DelimiterStyle, "square", StringComparison.OrdinalIgnoreCase)
+                ? DelimiterStyle.SquareBrackets
+                : DelimiterStyle.CurlyBraces;
+            RefreshDelimiterMenuChecks();
+
+            var previewZoomText = $"{settings.PreviewZoom}x";
+            cmbPreviewZoom.SelectedItem = cmbPreviewZoom.Items.Contains(previewZoomText) ? previewZoomText : "8x";
+
+            var paletteCount = Math.Max(1, _activePalette.Count);
+            _currentColorIndex = Math.Clamp(settings.CurrentColorIndex, 0, paletteCount - 1);
+
+            var paletteSlotIndex = Math.Clamp(settings.PaletteSlotIndex, 0, Math.Max(0, cmbPaletteSlot.Items.Count - 1));
+            cmbPaletteSlot.SelectedIndex = paletteSlotIndex;
+
+            RefreshPalette();
+            RefreshExportAvailability();
+            RefreshMaskAvailabilityUi(updateStatus: false);
+            RefreshExportText();
+            RefreshViews();
+            _lastColorModeKey = CurrentColorMode.Key;
+            UpdateStatus("Loaded application settings.");
+        }
+        catch
+        {
+            // Ignore malformed local settings and keep defaults.
+        }
+        finally
+        {
+            _appSettingsUpdating = false;
+        }
     }
 
     private void ExportActivePatternPng()
@@ -1799,6 +2156,11 @@ public partial class MainForm : Form
 
     private void cmbMachine_SelectedIndexChanged(object? sender, EventArgs e)
     {
+        RefreshColorModesForCurrentMachine();
+        RefreshExportAvailability();
+        RefreshPalette();
+        RefreshExportText();
+        SaveAppSettings();
         UpdateStatus($"Machine: {CurrentMachine.Label}");
     }
 
@@ -1813,6 +2175,8 @@ public partial class MainForm : Form
         {
             ResizeCurrentPattern(sizePreset);
         }
+
+        SaveAppSettings();
     }
 
     private void cmbColorMode_SelectedIndexChanged(object? sender, EventArgs e)
@@ -1835,6 +2199,7 @@ public partial class MainForm : Form
         NormalizePatternsForColorMode(CurrentColorMode.Key);
         _lastColorModeKey = CurrentColorMode.Key;
         RefreshPalette();
+        SaveAppSettings();
         UpdateStatus($"Color mode: {cmbColorMode.Text}");
     }
 
@@ -1843,6 +2208,7 @@ public partial class MainForm : Form
         RefreshEditLayerUi();
         RefreshPaletteEditorControls();
         RefreshViews();
+        SaveAppSettings();
         UpdateStatus(IsMaskEditMode
             ? "Mask layer selected. Left click = ON, right click = OFF."
             : "Color layer selected.");
@@ -1852,6 +2218,7 @@ public partial class MainForm : Form
     {
         RefreshMaskAvailabilityUi();
         RefreshExportText();
+        SaveAppSettings();
     }
 
     private void cmbPreviewZoom_SelectedIndexChanged(object? sender, EventArgs e)
@@ -1861,6 +2228,7 @@ public partial class MainForm : Form
             _previewZoom = zoom;
             grpPreview.Text = $"Preview ({_previewZoom}x)";
             previewPanel.Invalidate();
+            SaveAppSettings();
             UpdateStatus($"Preview zoom: {_previewZoom}x");
         }
     }
@@ -1877,6 +2245,8 @@ public partial class MainForm : Form
             _currentColorIndex = cmbPaletteSlot.SelectedIndex;
             RefreshPalette();
         }
+
+        SaveAppSettings();
     }
 
     private void nudPalRgb_ValueChanged(object? sender, EventArgs e)
@@ -1894,6 +2264,7 @@ public partial class MainForm : Form
         _palette4096[slot] = entry;
         pnlSelectedColor.BackColor = entry.ToColor();
         RefreshPalette();
+        SaveAppSettings();
         UpdateStatus($"Updated palette slot {slot}.");
     }
 
@@ -2141,6 +2512,65 @@ public partial class MainForm : Form
             MessageBoxIcon.Information);
     }
 
+    private void delimiterCurlyToolStripMenuItem_Click(object? sender, EventArgs e)
+    {
+        _delimiterStyle = DelimiterStyle.CurlyBraces;
+        RefreshDelimiterMenuChecks();
+        RefreshExportText();
+        SaveAppSettings();
+        UpdateStatus("Delimiter style: { }");
+    }
+
+    private void delimiterSquareToolStripMenuItem_Click(object? sender, EventArgs e)
+    {
+        _delimiterStyle = DelimiterStyle.SquareBrackets;
+        RefreshDelimiterMenuChecks();
+        RefreshExportText();
+        SaveAppSettings();
+        UpdateStatus("Delimiter style: [ ]");
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        SaveAppSettings();
+        base.OnFormClosing(e);
+    }
+
+    private void RefreshDelimiterMenuChecks()
+    {
+        delimiterCurlyToolStripMenuItem.Checked = _delimiterStyle == DelimiterStyle.CurlyBraces;
+        delimiterSquareToolStripMenuItem.Checked = _delimiterStyle == DelimiterStyle.SquareBrackets;
+    }
+
+    private void RefreshColorModesForCurrentMachine()
+    {
+        var previousKey = cmbColorMode.SelectedItem is ColorModeItem selected
+            ? selected.Key
+            : _lastColorModeKey ?? _colorModes[0].Key;
+        var supported = _colorModes
+            .Where(x => CurrentMachine.SupportedColorModes.Contains(x.Key))
+            .ToList();
+        cmbColorMode.DataSource = supported;
+        cmbColorMode.SelectedItem = supported.FirstOrDefault(x => x.Key == previousKey) ?? supported[0];
+    }
+
+    private void RefreshExportAvailability()
+    {
+        var mzMode = !IsX1Machine;
+        importActivePatternTextToolStripMenuItem.Enabled = true;
+        importAllPatternsTextToolStripMenuItem.Enabled = true;
+        exportActivePatternPngToolStripMenuItem.Enabled = mzMode;
+        exportActivePatternTextToolStripMenuItem.Enabled = mzMode;
+        exportAllPatternsTextToolStripMenuItem.Enabled = mzMode;
+        exportActivePatternTilesTextToolStripMenuItem.Text = IsX1Machine
+            ? "Active Pattern 8x8 PCG Text..."
+            : "Active Pattern 8x8 Tiles...";
+        exportAllPatternsTilesTextToolStripMenuItem.Text = IsX1Machine
+            ? "All Patterns 8x8 PCG Text..."
+            : "All Patterns 8x8 Tiles...";
+        btnApplyText.Enabled = true;
+    }
+
     private void canvasPanel_Paint(object? sender, PaintEventArgs e)
     {
         e.Graphics.Clear(Color.FromArgb(245, 245, 245));
@@ -2382,7 +2812,7 @@ public partial class MainForm : Form
         public override string ToString() => Name;
     }
 
-    private sealed record MachineItem(string Label, string Key)
+    private sealed record MachineItem(string Label, string Key, string[] SupportedColorModes, MachineExportStyle ExportStyle)
     {
         public override string ToString() => Label;
     }
@@ -2460,9 +2890,23 @@ public partial class MainForm : Form
         public string ColorMode { get; set; } = "16";
         public string EditLayer { get; set; } = "color";
         public bool? MaskEnabled { get; set; } = true;
+        public string DelimiterStyle { get; set; } = "curly";
         public int PreviewZoom { get; set; } = 8;
         public List<PaletteEntryDto> Palette4096 { get; set; } = [];
         public List<PatternItemDto> Patterns { get; set; } = [];
+    }
+
+    private sealed class AppSettingsDto
+    {
+        public string Machine { get; set; } = "mz2500";
+        public string PatternSize { get; set; } = "8x8";
+        public string ColorMode { get; set; } = "16";
+        public string EditLayer { get; set; } = "color";
+        public bool? MaskEnabled { get; set; } = true;
+        public string DelimiterStyle { get; set; } = "curly";
+        public int PreviewZoom { get; set; } = 8;
+        public int CurrentColorIndex { get; set; } = 1;
+        public int PaletteSlotIndex { get; set; } = 0;
     }
 
     private sealed class PaletteEntryDto
@@ -2490,6 +2934,18 @@ public partial class MainForm : Form
         Line,
         Fill,
         Picker
+    }
+
+    private enum MachineExportStyle
+    {
+        MzPlanar,
+        X1RowRgbTiles
+    }
+
+    private enum DelimiterStyle
+    {
+        CurlyBraces,
+        SquareBrackets
     }
 
     private sealed class ReplaceColorDialog : Form

@@ -47,6 +47,10 @@ partial class MainForm
         exportToolStripSeparator2 = new ToolStripSeparator();
         exportActivePatternTextToolStripMenuItem = new ToolStripMenuItem();
         exportAllPatternsTextToolStripMenuItem = new ToolStripMenuItem();
+        exportToolStripSeparator3 = new ToolStripSeparator();
+        delimiterStyleToolStripMenuItem = new ToolStripMenuItem();
+        delimiterCurlyToolStripMenuItem = new ToolStripMenuItem();
+        delimiterSquareToolStripMenuItem = new ToolStripMenuItem();
         tableRoot = new TableLayoutPanel();
         panelHeader = new TableLayoutPanel();
         lblMachine = new Label();
@@ -281,7 +285,7 @@ partial class MainForm
         // 
         // exportToolStripMenuItem
         // 
-        exportToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { exportActivePatternPngToolStripMenuItem, exportToolStripSeparator, exportActivePatternTilesTextToolStripMenuItem, exportAllPatternsTilesTextToolStripMenuItem, exportToolStripSeparator2, exportActivePatternTextToolStripMenuItem, exportAllPatternsTextToolStripMenuItem });
+        exportToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { exportActivePatternPngToolStripMenuItem, exportToolStripSeparator, exportActivePatternTilesTextToolStripMenuItem, exportAllPatternsTilesTextToolStripMenuItem, exportToolStripSeparator2, exportActivePatternTextToolStripMenuItem, exportAllPatternsTextToolStripMenuItem, exportToolStripSeparator3, delimiterStyleToolStripMenuItem });
         exportToolStripMenuItem.Name = "exportToolStripMenuItem";
         exportToolStripMenuItem.Size = new Size(63, 24);
         exportToolStripMenuItem.Text = "Export";
@@ -330,6 +334,32 @@ partial class MainForm
         exportAllPatternsTextToolStripMenuItem.Size = new Size(250, 26);
         exportAllPatternsTextToolStripMenuItem.Text = "All Patterns Text...";
         exportAllPatternsTextToolStripMenuItem.Click += exportAllPatternsTextToolStripMenuItem_Click;
+        // 
+        // exportToolStripSeparator3
+        // 
+        exportToolStripSeparator3.Name = "exportToolStripSeparator3";
+        exportToolStripSeparator3.Size = new Size(247, 6);
+        // 
+        // delimiterStyleToolStripMenuItem
+        // 
+        delimiterStyleToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { delimiterCurlyToolStripMenuItem, delimiterSquareToolStripMenuItem });
+        delimiterStyleToolStripMenuItem.Name = "delimiterStyleToolStripMenuItem";
+        delimiterStyleToolStripMenuItem.Size = new Size(250, 26);
+        delimiterStyleToolStripMenuItem.Text = "Delimiter Style";
+        // 
+        // delimiterCurlyToolStripMenuItem
+        // 
+        delimiterCurlyToolStripMenuItem.Name = "delimiterCurlyToolStripMenuItem";
+        delimiterCurlyToolStripMenuItem.Size = new Size(167, 26);
+        delimiterCurlyToolStripMenuItem.Text = "Curly { }";
+        delimiterCurlyToolStripMenuItem.Click += delimiterCurlyToolStripMenuItem_Click;
+        // 
+        // delimiterSquareToolStripMenuItem
+        // 
+        delimiterSquareToolStripMenuItem.Name = "delimiterSquareToolStripMenuItem";
+        delimiterSquareToolStripMenuItem.Size = new Size(167, 26);
+        delimiterSquareToolStripMenuItem.Text = "Square [ ]";
+        delimiterSquareToolStripMenuItem.Click += delimiterSquareToolStripMenuItem_Click;
         // 
         // tableRoot
         // 
@@ -1271,6 +1301,10 @@ partial class MainForm
     private ToolStripSeparator exportToolStripSeparator2 = null!;
     private ToolStripMenuItem exportActivePatternTextToolStripMenuItem = null!;
     private ToolStripMenuItem exportAllPatternsTextToolStripMenuItem = null!;
+    private ToolStripSeparator exportToolStripSeparator3 = null!;
+    private ToolStripMenuItem delimiterStyleToolStripMenuItem = null!;
+    private ToolStripMenuItem delimiterCurlyToolStripMenuItem = null!;
+    private ToolStripMenuItem delimiterSquareToolStripMenuItem = null!;
     private TableLayoutPanel tableRoot = null!;
     private TableLayoutPanel panelHeader = null!;
     private Label lblMachine = null!;
